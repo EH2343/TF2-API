@@ -26,5 +26,21 @@
         </h1>
     </div>
 
+    <button class="btn btn-primary btn-lg mt-3"
+        onclick="showSearch()">
+    Start Search
+</button>
+    <div id="searchBox" class="mt-4" style="display: none;">
+
+    <input type="text"
+           class="form-control form-control-lg"
+           placeholder="Enter TF2 item name..."
+           style="max-width: 400px; margin: auto;">
+
+</div>
+    function showSearch() {
+    document.getElementById("searchBox").style.display = "block";
+}
+
 </body>
 </html>
