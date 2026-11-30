@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title>TF2 Price Checker</title>
+
+    <!-- Bootstrap -->
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet">
+
+    <!-- BackGround -->
+    <style>
+        body {
+            background: #171c25;
+            color: #f8f9fa;
+        }
+
+        .app-card {
+            background: #222b38;
+            border: 1px solid #3b4656;
+        }
+
+        /* TF2 theme for search result boxes only */
+        #searchResults .card {
+            background-color: #3b3935;
+            border: 1px solid #a58a54;
+            color: #f0e6d2;
+        }
+
+        /* Item names in search results */
+        #searchResults .card-title {
+            color: #f0e6d2;
+        }
+
+        /* Hover effect for search result boxes */
+        #searchResults .card:hover {
+            background-color: #504a3e;
+            border-color: #d6b66a;
+        }
+
+        .text-muted-custom {
+            color: #b7c2d0;
+        }
+
+        #priceGraph {
+            width: 100%;
+            min-height: 450px;
+            border: 0;
+            border-radius: .5rem;
+            background: white;
+        }
+    </style>
+</head>
+
+<body>
+    <main class="container py-5">
+        <!-- Page title -->
+        <header class="text-center mb-4">
+            <h1 class="display-5 fw-bold">TF2 Price Checker</h1>
+            <p class="text-muted-custom">
+                Search for a Team Fortress 2 item and view its price history.
+            </p>
+        </header>
+
+        <!-- Search form -->
+        <section class="app-card rounded-3 shadow-sm p-3 p-md-4 mb-3">
+            <form id="searchForm" class="row g-2">
+                <div class="col-12 col-md">
+                    <label for="itemSearch" class="form-label">Item name</label>
+                    <input
+                        id="itemSearch"
+                        class="form-control"
+                        type="search"
+                        placeholder="Try Rocket Launcher or Pan"
+                        required>
+                </div>
+
+                <div class="col-12 col-md-auto d-flex align-items-end">
+                    <button id="searchButton" class="btn btn-primary w-100" type="submit">
+                        Search
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Status messages -->
+        <div id="status" class="alert alert-secondary" role="status">
+            Enter an item name to begin.
+        </div>
+
+        <!-- JavaScript inserts the matching item cards into this row. -->
+        <section id="searchResults" class="row g-3" aria-live="polite"></section>
+
+        <!-- The selected item's PriceDB graph appears in this section. -->
+        <section id="graphSection" class="app-card rounded-3 shadow-sm p-3 p-md-4 mt-4 d-none">
+            <h2 id="graphHeading" class="h4">Item price history</h2>
+            <p class="text-muted-custom">
+                Historical price graph provided by PriceDB.
+            </p>
+            <iframe
+                id="priceGraph"
+                title="PriceDB price history graph"
+                loading="lazy">
+            </iframe>
+        </section>
+
+        <details class="app-card rounded-3 p-3 mt-4">
+            <summary class="fw-semibold">Show API response (debugging)</summary>
+            <pre id="apiResponse" class="text-light small mt-3 mb-0 text-wrap">No response yet.</pre>
+        </details>
+
+        <footer class="text-center mt-4">
+            <a
+                href="https://docs.pricedb.io/docs/pricedb"
+                class="link-info"
+                target="_blank"
+                rel="noopener noreferrer">
+                PriceDB API documentation
+            </a>
+        </footer>
+    </main>
+
+    <script>
+        // PriceDB API base address.
+        const API_URL = "https://pricedb.io/api";
+
+        // Get the HTML elements that JavaScript needs to update.
+        const searchForm = document.getElementById("searchForm");
+        const itemSearch = document.getElementById("itemSearch");
+        const searchButton = document.getElementById("searchButton");
+        const statusMessage = document.getElementById("status");
+        const searchResults = document.getElementById("searchResults");
+        const apiResponse = document.getElementById("apiResponse");
+        const graphSection = document.getElementById("graphSection");
+        const graphHeading = document.getElementById("graphHeading");
+        const priceGraph = document.getElementById("priceGraph");
+
+        // Find the item array in the API response.
+        // The API response may put its results inside "results", "items", or "data".
+        function getItems(data) {
+            if (Array.isArray(data)) {
+                return data;
+            }
+
+            if (!data || typeof data !== "object") {
+                return [];
+            }
+
+            for (const key of ["results", "items", "data", "result"]) {
+                if (Array.isArray(data[key])) {
+                    return data[key];
+                }
+            }
+
+            // Some APIs wrap the results inside another object.
+            for (const value of Object.values(data)) {
+                if (value && typeof value === "object") {
+                    const nestedItems = getItems(value);
+                    if (nestedItems.length > 0) {
+                        return nestedItems;
+                    }
+                }
+            }
+
+            // If the response itself describes one item, show it as a one-item list.
+            if (data.name || data.item || data.sku) {
+                return [data];
+            }
+
+            return [];
+        }
+
+        // Request search results from PriceDB.
+        async function searchForItems(searchTerm) {
+            // Build /api/search?q=... and safely encode the user's search term.
+            const url = new URL(`${API_URL}/search`);
+            url.searchParams.set("q", searchTerm);
+
+            statusMessage.className = "alert alert-info";
+            statusMessage.textContent = "Searching PriceDB...";
+            searchResults.replaceChildren();
+
+            // Hide and clear the previous graph when starting a new search.
+            graphSection.classList.add("d-none");
+            priceGraph.removeAttribute("src");
+
+            try {
+                const response = await fetch(url);
+
+                // Read the response text first so a non-JSON error can also be inspected.
+                const responseText = await response.text();
+                let data;
+
+                try {
+                    data = JSON.parse(responseText);
+                } catch {
+                    apiResponse.textContent = responseText;
+                    throw new Error("PriceDB did not return JSON. Check the API response below.");
+                }
+
+                // raw JSON
+                apiResponse.textContent = JSON.stringify(data, null, 2);
+
+                if (!response.ok) {
+                    throw new Error(`Request failed (${response.status}).`);
+                }
+
+                const items = getItems(data);
+
+                if (items.length === 0) {
+                    statusMessage.className = "alert alert-warning";
+                    statusMessage.textContent =
+                        "No items were found. Check the API response below to see what PriceDB returned.";
+                    return;
+                }
+
+                // Add a Bootstrap card for every item returned by the API.
+                items.forEach(createItemCard);
+
+                statusMessage.className = "alert alert-success";
+                statusMessage.textContent =
+                    `Found ${items.length} result(s). Select an item to view its graph.`;
+
+            } catch (error) {
+                statusMessage.className = "alert alert-danger";
+                statusMessage.textContent =
+                    `Search error: ${error.message} If you see "Failed to fetch", the API may be blocking browser requests (CORS).`;
+                console.error(error);
+            }
+        }
+
+        // Search result.
+        function createItemCard(item) {
+            const name =
+                item.name ||
+                item.item ||
+                item.market_hash_name ||
+                item.marketHashName ||
+                "Unnamed item";
+
+            // The graph endpoint needs the SKU returned by the search endpoint.
+            const sku = item.sku || item.SKU;
+
+            const column = document.createElement("div");
+            column.className = "col-12 col-md-6 col-lg-4";
+
+            const card = document.createElement("div");
+            card.className = "card app-card h-100 shadow-sm";
+
+            const cardBody = document.createElement("div");
+            cardBody.className = "card-body";
+
+            const title = document.createElement("h2");
+            title.className = "card-title h5";
+            title.textContent = name;
+            cardBody.appendChild(title);
+
+            // Show price
+            if (item.buy !== undefined) {
+                const buyPrice = document.createElement("p");
+                buyPrice.className = "mb-1 text-success";
+                buyPrice.textContent = `Buy: ${formatValue(item.buy)}`;
+                cardBody.appendChild(buyPrice);
+            }
+
+            if (item.sell !== undefined) {
+                const sellPrice = document.createElement("p");
+                sellPrice.className = "mb-3 text-info";
+                sellPrice.textContent = `Sell: ${formatValue(item.sell)}`;
+                cardBody.appendChild(sellPrice);
+            }
+
+            if (sku) {
+                const skuText = document.createElement("p");
+                skuText.className = "small text-muted-custom";
+                skuText.textContent = `SKU: ${sku}`;
+                cardBody.appendChild(skuText);
+
+                const graphButton = document.createElement("button");
+                graphButton.type = "button";
+                graphButton.className = "btn btn-outline-info";
+                graphButton.textContent = "View price graph";
+
+                // Clicking this button loads the graph for this item's SKU.
+                graphButton.addEventListener("click", () => {
+                    showGraph(name, sku);
+                });
+
+                cardBody.appendChild(graphButton);
+            } else {
+                const missingSku = document.createElement("p");
+                missingSku.className = "small text-warning";
+                missingSku.textContent = "This result did not include a SKU, so its graph cannot be opened.";
+                cardBody.appendChild(missingSku);
+            }
+
+            card.appendChild(cardBody);
+            column.appendChild(card);
+            searchResults.appendChild(column);
+        }
+
+        // Make API values readable whether they are strings, numbers, or objects.
+        function formatValue(value) {
+            if (value !== null && typeof value === "object") {
+                return JSON.stringify(value);
+            }
+
+            return String(value);
+        }
+
+        // Load the PriceDB graph endpoint for the selected item.
+        function showGraph(itemName, sku) {
+            // Encode the SKU so special characters are safe in the URL.
+            const graphUrl =
+                `${API_URL}/graph/${encodeURIComponent(sku)}?header=false`;
+
+            graphHeading.textContent = `Price history: ${itemName}`;
+            priceGraph.src = graphUrl;
+
+            graphSection.classList.remove("d-none");
+            graphSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+
+        // Run a search when the user submits the form or presses Enter.
+        searchForm.addEventListener("submit", async function (event) {
+            // Stop the browser from refreshing the page.
+            event.preventDefault();
+
+            const searchTerm = itemSearch.value.trim();
+
+            if (!searchTerm) {
+                statusMessage.className = "alert alert-warning";
+                statusMessage.textContent = "Please enter an item name.";
+                return;
+            }
+
+            // Disable the button while the request is running.
+            searchButton.disabled = true;
+            searchButton.textContent = "Searching...";
+
+            try {
+                await searchForItems(searchTerm);
+            } finally {
+                // Re-enable the button after success or failure.
+                searchButton.disabled = false;
+                searchButton.textContent = "Search";
+            }
+        });
+    </script>
+</body>
+</html>
